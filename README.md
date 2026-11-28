@@ -4,8 +4,9 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 물리 호스트 3대에 KVM VM을 2대씩 올려 노드 6대를 만든다. IP와 장비 정보는 [docs/network.md](docs/network.md) 참고.
 
 ```
-hosts/   물리 호스트 설정 (br0, VM 생성)
+hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 공통 준비 (containerd, kubeadm)
+scripts/ 장애 복구
 docs/    네트워크 구성
 ```
 
@@ -32,7 +33,7 @@ sudo virt-host-validate qemu | head -3 # 세 줄 모두 PASS
 ### 2. br0 브리지 (호스트 3대)
 
 ```bash
-sudo cp hosts/no-auto-default.conf /etc/NetworkManager/conf.d/
+sudo cp hosts/no-auto-default.conf hosts/unmanaged-vnet.conf /etc/NetworkManager/conf.d/
 
 sudo bash hosts/setup-br0.sh eno1            192.168.1.101 "netplan-eno1"        # desktop
 sudo bash hosts/setup-br0.sh enx00e04c6802d2 192.168.1.102 "Wired connection 2"  # laptop-1
@@ -46,6 +47,8 @@ ip -br -4 a show br0          # br0 UP 192.168.1.10x/24
 nmcli con show --active       # br0, br0-port만 있고 기존 유선 연결은 없어야 함
 ping -c 2 192.168.1.101; ping -c 2 192.168.1.102; ping -c 2 192.168.1.103
 ```
+
+> `unmanaged-vnet.conf`가 없으면 NetworkManager가 재시작될 때(자동 업데이트 등) VM 랜카드 `vnet*`이 br0에서 빠져 VM 네트워크가 끊긴다. 이미 끊겼다면 맥북에서 `bash scripts/fix-vnet.sh`를 실행한다(설정 설치 + `vnet*` 재연결, 호스트마다 sudo 비밀번호 입력).
 
 ### 3. VM 생성 (호스트 3대)
 
