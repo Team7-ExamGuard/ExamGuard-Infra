@@ -5,7 +5,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 
 ```
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
-nodes/   VM 노드 공통 준비 (containerd, kubeadm)
+nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
 docs/    네트워크 구성
 ```
@@ -100,7 +100,63 @@ done; wait; tail -n 1 ~/prep-*.log
 
 ### 5. 클러스터 구성
 
-kube-vip(API VIP), kubeadm init/join, Calico — 작성 예정.
+#### 5-1. 첫 CP (cp1)
+
+cp1에 `nodes/` 파일을 복사한 뒤 root로 실행한다.
+
+kube-vip(API VIP `192.168.1.10`)를 static Pod로 둔다. init 도중에는 `admin.conf`에 아직 권한이 없으므로 `super-admin.conf`를 잠시 마운트하고, init이 끝나면 되돌린다.
+
+```bash
+cp kube-vip.yaml /etc/kubernetes/manifests/
+sed -i 's#path: /etc/kubernetes/admin.conf#path: /etc/kubernetes/super-admin.conf#' /etc/kubernetes/manifests/kube-vip.yaml
+kubeadm init --config kubeadm-config.yaml --upload-certs | tee /root/kubeadm-init.log
+sed -i 's#super-admin.conf#admin.conf#' /etc/kubernetes/manifests/kube-vip.yaml
+```
+
+`kubeadm-config.yaml`은 API 주소를 VIP로, Pod 대역을 `10.244.0.0/16`으로 지정한다(공유기 `192.168.x`와 겹치지 않게).
+
+Calico(v3.33.1, tigera-operator)를 설치한다. `calico-custom-resources.yaml`은 공식 예제에서 IP 풀만 `10.244.0.0/16`으로 바꾼 것이다(VXLANCrossSubnet).
+
+```bash
+export KUBECONFIG=/etc/kubernetes/admin.conf
+kubectl create -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/v3_projectcalico_org.yaml
+kubectl create -f https://raw.githubusercontent.com/projectcalico/calico/v3.33.1/manifests/tigera-operator.yaml
+kubectl create -f calico-custom-resources.yaml
+watch kubectl get tigerastatus   # 모든 줄 AVAILABLE=True
+```
+
+#### 5-2. 나머지 노드 join
+
+init 때 받은 토큰은 24시간, 인증서 업로드는 2시간 뒤 만료되므로 cp1에서 새로 발급한다. 출력값은 비밀이므로 저장소·문서에 남기지 않는다.
+
+```bash
+# cp1
+sudo kubeadm token create --ttl 3h --print-join-command   # Worker용 join 명령 (토큰 + CA 지문)
+sudo kubeadm init phase upload-certs --upload-certs      # 마지막 줄이 certificate-key (2시간 유효)
+```
+
+CP(cp2 → cp3, **한 대씩**): kube-vip 매니페스트를 먼저 두고 join한다. join된 CP에는 처음부터 `admin.conf`가 있으므로 매니페스트를 그대로 쓴다.
+
+```bash
+sudo cp kube-vip.yaml /etc/kubernetes/manifests/
+sudo <위 join 명령> --control-plane --certificate-key <certificate-key>
+```
+
+Worker(w1~w3, 동시에 가능):
+
+```bash
+sudo <위 join 명령>
+```
+
+확인(cp1):
+
+```bash
+export KUBECONFIG=/etc/kubernetes/admin.conf
+sudo -E kubectl get nodes                      # 6대 Ready
+sudo -E kubectl -n kube-system get pods | grep -E 'etcd|kube-vip'   # 각각 3개
+```
+
+실패한 노드는 `sudo kubeadm reset -f` 후 다시 join한다.
 
 ## 저장소에 올리지 않는 것
 
