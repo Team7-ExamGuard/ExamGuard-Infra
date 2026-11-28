@@ -6,9 +6,19 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 ```
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 공통 준비 (containerd, kubeadm)
-scripts/ 장애 복구
+scripts/ 진행 상황 점검, 장애 복구
 docs/    네트워크 구성
 ```
+
+## 진행 상황 점검
+
+호스트 3대에서 각각 실행한다(읽기 전용). 호스트 → 자기 VM 2대 → 클러스터 순서로 확인하고, 처음 실패한 단계를 알려준다.
+
+```bash
+bash scripts/check.sh
+```
+
+남은 작업은 Notion ExamGuard › Infra 페이지에서 관리한다.
 
 ## 구축 순서
 
