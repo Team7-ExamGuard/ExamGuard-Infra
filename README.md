@@ -7,6 +7,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
+cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB 등)
 docs/    네트워크 구성
 ```
 
@@ -157,6 +158,26 @@ sudo -E kubectl -n kube-system get pods | grep -E 'etcd|kube-vip'   # 각각 3�
 ```
 
 실패한 노드는 `sudo kubeadm reset -f` 후 다시 join한다.
+
+#### 5-3. MetalLB (LoadBalancer 외부 IP)
+
+`LoadBalancer` Service에 공유기 내부망 IP(`192.168.1.200~.220`)를 붙여 클러스터 밖에서 접속할 수 있게 한다. L2 모드라 담당 노드가 ARP로 IP를 알린다. kube-proxy가 기본 모드(iptables)이므로 `strictARP` 설정은 필요 없다. 공유기 DHCP 범위는 이 대역과 겹치지 않게 `.150~.199`로 둔다.
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/v0.16.2/config/manifests/metallb-native.yaml
+kubectl -n metallb-system wait --for=condition=Ready pod --all --timeout=180s   # controller 1 + speaker 6
+kubectl apply -f cluster/metallb/ip-pool.yaml   # webhook 에러가 나면 30초 뒤 다시
+```
+
+확인: 테스트용 Service에 `.200`이 붙고 호스트에서 접속되면 정상이다.
+
+```bash
+kubectl create deployment lb-test --image=nginx --replicas=2
+kubectl expose deployment lb-test --type=LoadBalancer --port=80
+kubectl get svc lb-test                       # EXTERNAL-IP 192.168.1.200
+curl -s http://192.168.1.200 | grep title     # 호스트에서: Welcome to nginx!
+kubectl delete svc,deployment lb-test
+```
 
 ## 저장소에 올리지 않는 것
 

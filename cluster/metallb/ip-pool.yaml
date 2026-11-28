@@ -1,0 +1,22 @@
+# MetalLB 설정 — LoadBalancer Service에 줄 외부 IP 범위와 알리는 방식
+# 설치: kubectl apply -f https://raw.githubusercontent.com/metallb/metallb/v0.16.2/config/manifests/metallb-native.yaml
+# 적용: kubectl apply -f ip-pool.yaml
+# 공유기 DHCP는 .150~.199로 줄여서 이 범위와 겹치지 않게 한다 (docs/network.md)
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lan-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 192.168.1.200-192.168.1.220
+---
+# L2 모드: 담당 노드가 ARP로 "이 IP는 나"라고 내부망에 알린다
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: lan-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - lan-pool
