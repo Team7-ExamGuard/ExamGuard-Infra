@@ -1,0 +1,47 @@
+# Gateway API 진입점 — Envoy Gateway가 처리하는 클러스터 외부 HTTP 진입점 (192.168.1.200:80)
+# 설치: helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 -n envoy-gateway-system --create-namespace
+# 적용: kubectl apply -f gateway.yaml
+# 서비스별 경로 규칙(HTTPRoute)은 각 서비스 쪽에서 parentRefs로 이 Gateway(examguard)를 가리킨다.
+
+# Envoy 프록시 Pod 앞에 생성되는 LoadBalancer Service에 MetalLB IP를 .200으로 고정
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: examguard-proxy
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        annotations:
+          metallb.io/loadBalancerIPs: 192.168.1.200
+---
+# 이 GatewayClass(eg)를 쓰는 Gateway는 Envoy Gateway 컨트롤러가 처리한다
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: eg
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: examguard-proxy
+    namespace: envoy-gateway-system
+---
+# Gateway: HTTP 80번 리스너, 모든 namespace의 HTTPRoute 연결 허용
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: examguard
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: eg
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All

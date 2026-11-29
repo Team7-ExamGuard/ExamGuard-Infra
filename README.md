@@ -7,7 +7,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
-cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB 등)
+cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway)
 docs/    네트워크 구성
 ```
 
@@ -178,6 +178,30 @@ kubectl get svc lb-test                       # EXTERNAL-IP 192.168.1.200
 curl -s http://192.168.1.200 | grep title     # 호스트에서: Welcome to nginx!
 kubectl delete svc,deployment lb-test
 ```
+
+#### 5-4. Gateway API (Envoy Gateway)
+
+입구를 하나(`192.168.1.200:80`)로 두고 경로로 서비스를 나눈다(`/` → FE, `/api` → BE). 화면과 API가 같은 주소라 CORS 설정이 필요 없다. 구현체는 트레이스(OpenTelemetry)를 기본 지원하는 Envoy Gateway를 쓴다.
+
+`cluster/gateway/gateway.yaml`에는 GatewayClass `eg`, Gateway `examguard`(모든 namespace의 HTTPRoute 허용)와 Envoy Service IP를 MetalLB `.200`으로 고정하는 `EnvoyProxy`가 들어 있다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash   # helm 설치 (cp 노드)
+helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 -n envoy-gateway-system --create-namespace
+kubectl wait --timeout=5m -n envoy-gateway-system deployment/envoy-gateway --for=condition=Available
+kubectl apply -f cluster/gateway/gateway.yaml
+kubectl -n envoy-gateway-system get gateway examguard   # ADDRESS 192.168.1.200, PROGRAMMED True
+```
+
+서비스는 HTTPRoute의 `parentRefs`로 이 Gateway를 가리킨다.
+
+```yaml
+parentRefs:
+  - name: examguard
+    namespace: envoy-gateway-system
+```
+
+확인: `/api`와 나머지를 서로 다른 Service로 보내는 HTTPRoute를 만들고, 호스트에서 `curl http://192.168.1.200/`과 `/api/...`가 각각 다른 응답을 주면 정상이다.
 
 ## 저장소에 올리지 않는 것
 
