@@ -203,6 +203,22 @@ parentRefs:
 
 확인: `/api`와 나머지를 서로 다른 Service로 보내는 HTTPRoute를 만들고, 호스트에서 `curl http://192.168.1.200/`과 `/api/...`가 각각 다른 응답을 주면 정상이다.
 
+#### 5-5. 스토리지 (local-path-provisioner)
+
+PVC 요청이 오면 Pod가 배치된 노드의 `/opt/local-path-provisioner/` 아래에 디렉터리를 만들어 PV로 연결한다. 데이터가 그 노드에 묶이므로 노드 장애 시 다른 노드로 옮길 수 없고, DB 데이터 보호는 CloudNativePG 복제(Primary·Standby를 서로 다른 Worker에 배치)로 한다.
+
+- `volumeBindingMode: WaitForFirstConsumer`: Pod 배치 노드가 정해진 뒤 그 노드에 PV를 만든다
+- `reclaimPolicy: Delete`: PVC를 지우면 노드의 데이터 디렉터리도 지워진다
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml
+kubectl -n local-path-storage wait --for=condition=Available deployment/local-path-provisioner --timeout=120s
+kubectl patch storageclass local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+kubectl get storageclass   # local-path (default)
+```
+
+확인: 1Gi PVC를 쓰는 Pod가 파일을 쓰고, Pod를 지웠다 다시 만들어도 파일이 남아 있으면 정상이다. PVC는 Pod가 생기기 전까지 `Pending`이다.
+
 ## 저장소에 올리지 않는 것
 
 - 비밀번호(`VM_PW`는 실행할 때 환경 변수로 지정)
