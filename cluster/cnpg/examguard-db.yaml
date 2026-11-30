@@ -1,0 +1,53 @@
+# ExamGuard DB — CloudNativePG PostgreSQL 클러스터 (Primary 1 + Standby 1)
+# 설치: kubectl apply --server-side -f https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
+# 적용: kubectl apply -f examguard-db.yaml
+#
+# - 접속 정보 Secret(examguard-db-app)은 오퍼레이터가 무작위 비밀번호로 만든다. Git에 비밀번호를 두지 않는다.
+# - 접속 주소: examguard-db-rw(쓰기, Primary) / examguard-db-ro(읽기, Standby)
+# - 스키마·시드는 BE가 시작할 때 Flyway로 적재한다 (V1__init, V2__seed).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: examguard
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: examguard-db
+  namespace: examguard
+spec:
+  instances: 2
+  # 로컬 docker compose·BE CI(postgres:16)와 같은 메이저 버전
+  imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-trixie
+
+  bootstrap:
+    initdb:
+      database: examguard
+      owner: examguard
+
+  postgresql:
+    parameters:
+      timezone: Asia/Seoul
+    # 커밋을 Standby에도 기록한 뒤 응답 → Primary 장애조치 때 제출된 답안이 사라지지 않게 한다.
+    # preferred: Standby가 죽어 있으면 기다리지 않고 Primary 혼자 계속 받는다.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+
+  storage:
+    storageClass: local-path
+    size: 5Gi
+
+  # Primary와 Standby를 반드시 서로 다른 노드(Worker)에 둔다. CP 노드는 taint로 제외된다.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi

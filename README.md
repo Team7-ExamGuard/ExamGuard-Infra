@@ -7,7 +7,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
-cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway)
+cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway, CloudNativePG)
 docs/    네트워크 구성
 ```
 
@@ -60,6 +60,13 @@ ping -c 2 192.168.1.101; ping -c 2 192.168.1.102; ping -c 2 192.168.1.103
 ```
 
 > `unmanaged-vnet.conf`가 없으면 NetworkManager가 재시작될 때(자동 업데이트 등) VM 랜카드 `vnet*`이 br0에서 빠져 VM 네트워크가 끊긴다. 이미 끊겼다면 맥북에서 `bash scripts/fix-vnet.sh`를 실행한다(설정 설치 + `vnet*` 재연결, 호스트마다 sudo 비밀번호 입력).
+
+> desktop 내장 랜카드(Intel I219-V, e1000e 드라이버)는 TSO·GSO(큰 패킷 분할을 랜카드에 맡기는 기능)가 켜져 있으면 `Detected Hardware Unit Hang`으로 멈출 수 있다(11/28 23:50~11/30 09:21 desktop·cp1·w1 끊김). desktop에서 끈다. 첫 줄은 지금 바로, 둘째 줄은 재부팅 후에도 유지되게 한다.
+>
+> ```bash
+> sudo ethtool -K eno1 tso off gso off
+> sudo nmcli con modify br0-port ethtool.feature-tso off ethtool.feature-gso off
+> ```
 
 ### 3. VM 생성 (호스트 3대)
 
@@ -218,6 +225,34 @@ kubectl get storageclass   # local-path (default)
 ```
 
 확인: 1Gi PVC를 쓰는 Pod가 파일을 쓰고, Pod를 지웠다 다시 만들어도 파일이 남아 있으면 정상이다. PVC는 Pod가 생기기 전까지 `Pending`이다.
+
+#### 5-6. DB (CloudNativePG)
+
+CloudNativePG 오퍼레이터가 PostgreSQL을 Primary 1 + Standby 1로 운영한다. Standby는 스트리밍 복제로 Primary를 따라가고, Primary가 죽으면 오퍼레이터가 Standby를 승격하고 `examguard-db-rw` Service를 새 Primary로 돌린다. BE는 항상 `examguard-db-rw`로 접속하면 된다.
+
+`cluster/cnpg/examguard-db.yaml`:
+
+- PostgreSQL 16(로컬 docker compose·BE CI와 같은 메이저), DB·사용자 `examguard`, 5Gi `local-path`
+- 동기 복제(`dataDurability: preferred`): 커밋을 Standby에도 기록한 뒤 응답한다. Standby가 죽어 있으면 Primary 혼자 계속 받는다
+- `podAntiAffinityType: required`: 두 인스턴스를 서로 다른 Worker에 둔다
+- 접속 Secret `examguard-db-app`(username·password·jdbc-uri)은 오퍼레이터가 만든다
+
+```bash
+kubectl apply --server-side -f https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
+kubectl -n cnpg-system rollout status deployment cnpg-controller-manager --timeout=180s
+kubectl apply -f cluster/cnpg/examguard-db.yaml
+kubectl -n examguard get cluster examguard-db -w   # STATUS: Cluster in healthy state, READY 2
+```
+
+`kubectl cnpg` 플러그인(cp 노드)으로 복제 상태를 본다.
+
+```bash
+curl -fsSLO https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/kubectl-cnpg_1.30.2_linux_x86_64.deb
+sudo dpkg -i kubectl-cnpg_1.30.2_linux_x86_64.deb
+kubectl cnpg status examguard-db -n examguard   # Primary 1 + Standby 1, Replication: streaming, sync
+```
+
+확인: 두 Pod가 서로 다른 Worker에 있고(`kubectl -n examguard get pods -o wide`), `cnpg status`에서 Standby가 `streaming`·`quorum`(동기)이면 정상이다. 스키마·시드는 BE가 처음 시작할 때 Flyway가 넣는다.
 
 ## 저장소에 올리지 않는 것
 
