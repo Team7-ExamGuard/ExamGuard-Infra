@@ -1,0 +1,7 @@
+# ArgoCD Helm 설정값
+# 설치: helm install argocd argo/argo-cd --version <버전> -n argocd --create-namespace -f values.yaml
+configs:
+  params:
+    server.insecure: true   # ArgoCD가 자체 TLS 없이 HTTP로 응답 (정문이 HTTP 80으로 받아 넘김)
+dex:
+  enabled: false            # SSO(외부 로그인) 안 씀, admin 계정만 사용
