@@ -7,7 +7,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
-cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway, CloudNativePG)
+cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway, CloudNativePG, ArgoCD)
 docs/    네트워크 구성
 ```
 
@@ -253,6 +253,49 @@ kubectl cnpg status examguard-db -n examguard   # Primary 1 + Standby 1, Replica
 ```
 
 확인: 두 Pod가 서로 다른 Worker에 있고(`kubectl -n examguard get pods -o wide`), `cnpg status`에서 Standby가 `streaming`·`quorum`(동기)이면 정상이다. 스키마·시드는 BE가 처음 시작할 때 Flyway가 넣는다.
+
+#### 5-7. ArgoCD (GitOps 배포)
+
+ArgoCD가 [ExamGuard-GitOps](https://github.com/Team7-ExamGuard/ExamGuard-GitOps) 저장소의 `main`을 지켜보며 클러스터를 그 상태로 맞춘다. ArgoCD 자신과 그보다 먼저 설치하는 구성 요소(5-1~5-6)는 이 저장소에서, 서비스·관측 스택은 GitOps 저장소에서 관리한다.
+
+`cluster/argocd/values.yaml`: ArgoCD를 HTTP로 서빙(`server.insecure`, TLS 없이 Gateway가 80으로 받음), SSO용 dex는 끈다.
+`cluster/argocd/httproute.yaml`: UI를 Gateway에 호스트 이름 `argocd.examguard.internal`로 연결한다. 같은 `192.168.1.200`을 쓰지만 이름이 붙은 규칙이 우선하므로 서비스(`/`, `/api`)와 겹치지 않는다.
+
+```bash
+helm repo add argo https://argoproj.github.io/argo-helm && helm repo update
+helm install argocd argo/argo-cd --version 10.20.2 -n argocd --create-namespace \
+  -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-Infra/main/cluster/argocd/values.yaml
+kubectl -n argocd wait --for=condition=Ready pod --all --timeout=300s   # 6개 (dex 제외)
+kubectl apply -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-Infra/main/cluster/argocd/httproute.yaml
+```
+
+UI 접속: 이름이 DNS에 없으므로 접속할 기기의 `/etc/hosts`에 등록한다. 첫 admin 비밀번호로 로그인해 바꾼 뒤 초기 Secret을 지운다.
+
+```bash
+echo "192.168.1.200 argocd.examguard.internal" | sudo tee -a /etc/hosts   # 맥북
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+# http://argocd.examguard.internal 로그인 → User Info → UPDATE PASSWORD
+kubectl -n argocd delete secret argocd-initial-admin-secret
+```
+
+> macOS 크롬은 "로컬 네트워크" 허가가 없으면 `192.168.1.x`에 접속하지 못한다(시스템 설정 → 개인정보 보호 및 보안 → 로컬 네트워크).
+
+서비스 배포: 차트가 참조하는 Secret을 먼저 만든다(값은 Git에 올리지 않음). DB 접속 정보 `examguard-db-app`은 CloudNativePG가 만든 것을 그대로 쓴다.
+
+```bash
+kubectl create secret generic examguard-jwt -n examguard --from-literal=JWT_SECRET="$(openssl rand -base64 48)"
+```
+
+GitOps 저장소의 app-of-apps 루트를 한 번 적용하면, 루트가 GitOps 저장소 `apps/`의 Application(서비스 `examguard` 등)을 만들고 자동 동기화한다. 경로는 모두 GitOps 저장소 기준이다(차트 `charts/examguard/`, Application `apps/examguard.yaml`).
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-GitOps/main/bootstrap/root.yaml
+kubectl -n argocd get applications   # root, examguard 모두 Synced·Healthy
+```
+
+확인: `kubectl -n examguard scale deploy/examguard-backend --replicas=1` 후 몇 초 안에 3개로 돌아오면(self-heal) 정상이다. 이후 배포·변경은 GitOps 저장소에 push로만 하고 `helm upgrade`·`kubectl edit`은 쓰지 않는다.
+
+> cp 노드 홈의 `~/.kube`·`~/.cache/helm`이 root 소유면(예전에 `sudo -E kubectl`·`sudo -E helm`을 쓴 경우) `permission denied`가 난다. `mkdir -p ~/.kube && sudo cp /etc/kubernetes/admin.conf ~/.kube/config && sudo chown -R $(id -u):$(id -g) ~/.kube ~/.cache/helm`로 고친다.
 
 ## 저장소에 올리지 않는 것
 
