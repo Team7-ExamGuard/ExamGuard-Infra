@@ -7,7 +7,7 @@ ExamGuard 온프레미스 Kubernetes 클러스터(Control Plane 3 + Worker 3)를
 hosts/   물리 호스트 설정 (br0, NetworkManager, VM 생성)
 nodes/   VM 노드 준비(containerd, kubeadm)와 클러스터 구성 파일(kubeadm, kube-vip, Calico)
 scripts/ 진행 상황 점검, 장애 복구
-cluster/ 클러스터에 올리는 구성 요소 설정 (MetalLB, Gateway, CloudNativePG, ArgoCD)
+cluster/ 클러스터에 올리는 구성 요소 설정 (CoreDNS, MetalLB, Gateway, CloudNativePG, ArgoCD)
 docs/    네트워크 구성
 ```
 
@@ -166,6 +166,17 @@ sudo -E kubectl -n kube-system get pods | grep -E 'etcd|kube-vip'   # 각각 3�
 
 실패한 노드는 `sudo kubeadm reset -f` 후 다시 join한다.
 
+물리 장비 라벨: CP·Worker 이름은 VM 단위라, 같은 장비의 VM 2대(예: cp2·w2)에 Pod가 몰려도 배치 규칙이 막지 못한다. 노드마다 어느 물리 장비에 있는지 `topology.kubernetes.io/zone` 라벨을 붙이고, CP에도 뜨는 CoreDNS는 이 라벨 기준으로 장비마다 1개씩 둔다(kubeadm 기본값 2개 → 3개). `kubeadm upgrade` 뒤에는 CoreDNS가 기본값으로 돌아갈 수 있으므로 patch를 다시 적용한다.
+
+```bash
+sudo -E kubectl label node cp1 w1 topology.kubernetes.io/zone=desktop
+sudo -E kubectl label node cp2 w2 topology.kubernetes.io/zone=laptop-1
+sudo -E kubectl label node cp3 w3 topology.kubernetes.io/zone=laptop-2
+sudo -E kubectl get nodes -L topology.kubernetes.io/zone
+sudo -E kubectl -n kube-system patch deployment coredns --patch-file cluster/coredns/spread-patch.yaml
+sudo -E kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide   # 3개, 장비마다 1개
+```
+
 #### 5-3. MetalLB (LoadBalancer 외부 IP)
 
 `LoadBalancer` Service에 공유기 내부망 IP(`192.168.1.200~.220`)를 붙여 클러스터 밖에서 접속할 수 있게 한다. L2 모드라 담당 노드가 ARP로 IP를 알린다. kube-proxy가 기본 모드(iptables)이므로 `strictARP` 설정은 필요 없다. 공유기 DHCP 범위는 이 대역과 겹치지 않게 `.150~.199`로 둔다.
@@ -190,7 +201,7 @@ kubectl delete svc,deployment lb-test
 
 입구를 하나(`192.168.1.200:80`)로 두고 경로로 서비스를 나눈다(`/` → FE, `/api` → BE). 화면과 API가 같은 주소라 CORS 설정이 필요 없다. 구현체는 트레이스(OpenTelemetry)를 기본 지원하는 Envoy Gateway를 쓴다.
 
-`cluster/gateway/gateway.yaml`에는 GatewayClass `eg`, Gateway `examguard`(모든 namespace의 HTTPRoute 허용)와 Envoy Service IP를 MetalLB `.200`으로 고정하는 `EnvoyProxy`가 들어 있다.
+`cluster/gateway/gateway.yaml`에는 GatewayClass `eg`, Gateway `examguard`(모든 namespace의 HTTPRoute 허용)와 Envoy Service IP를 MetalLB `.200`으로 고정하는 `EnvoyProxy`가 들어 있다. EnvoyProxy는 Envoy 프록시를 3개로 늘려 물리 장비(`topology.kubernetes.io/zone`, 5-2)마다 1개씩 둔다. 프록시가 한 장비에만 있으면 그 장비가 꺼질 때 외부 접속이 끊긴다. Envoy Service는 `externalTrafficPolicy: Local`(기본값)이라 MetalLB가 프록시가 떠 있는 노드에서만 `.200`을 알리므로, 장비 하나가 꺼져도 남은 노드가 이어받는다.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4 | bash   # helm 설치 (cp 노드)

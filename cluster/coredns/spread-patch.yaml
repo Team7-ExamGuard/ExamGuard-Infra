@@ -1,0 +1,16 @@
+# CoreDNS를 물리 장비(zone)마다 1개씩, 3개로 (kubeadm 기본값은 2개라 같은 장비에 몰릴 수 있음)
+# 적용: kubectl -n kube-system patch deployment coredns --patch-file cluster/coredns/spread-patch.yaml
+# kubeadm upgrade 후 기본값으로 돌아갈 수 있으니 업그레이드 뒤 다시 적용한다
+spec:
+  replicas: 3
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone   # 물리 장비 단위
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor                    # 고장 난 노드(taint)는 계산에서 뺌
+          matchLabelKeys: [pod-template-hash]        # 새 버전 Pod끼리 따로 셈
+          labelSelector:
+            matchLabels:
+              k8s-app: kube-dns

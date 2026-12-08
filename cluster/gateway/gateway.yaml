@@ -13,6 +13,20 @@ spec:
   provider:
     type: Kubernetes
     kubernetes:
+      envoyDeployment:
+        replicas: 3                      # 기본 1개 → 장비마다 1개 (입구가 한 장비에만 있으면 그 장비 장애 시 외부 접속 끊김)
+        pod:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone   # 물리 장비 단위
+              whenUnsatisfiable: DoNotSchedule
+              nodeTaintsPolicy: Honor
+              matchLabelKeys: [pod-template-hash]
+              labelSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: examguard
+      envoyPDB:
+        maxUnavailable: 1                # 노드 점검(drain) 때 한 번에 1개만 내려감
       envoyService:
         annotations:
           metallb.io/loadBalancerIPs: 192.168.1.200
