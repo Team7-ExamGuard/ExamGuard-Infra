@@ -247,6 +247,7 @@ CloudNativePG 오퍼레이터가 PostgreSQL을 Primary 1 + Standby 1로 운영�
 - 동기 복제(`dataDurability: preferred`): 커밋을 Standby에도 기록한 뒤 응답한다. Standby가 죽어 있으면 Primary 혼자 계속 받는다
 - `podAntiAffinityType: required`: 두 인스턴스를 서로 다른 Worker에 둔다
 - 접속 Secret `examguard-db-app`(username·password·jdbc-uri)은 오퍼레이터가 만든다
+- `inheritedMetadata`: Pod에 Alloy 수집 어노테이션을 붙여 DB 메트릭(`metrics` 포트 9187)을 Mimir로 보낸다. Alloy는 GitOps 저장소 `apps/k8s-monitoring.yaml`
 
 ```bash
 kubectl apply --server-side -f https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml
@@ -269,7 +270,7 @@ kubectl cnpg status examguard-db -n examguard   # Primary 1 + Standby 1, Replica
 
 ArgoCD가 [ExamGuard-GitOps](https://github.com/Team7-ExamGuard/ExamGuard-GitOps) 저장소의 `main`을 지켜보며 클러스터를 그 상태로 맞춘다. ArgoCD 자신과 그보다 먼저 설치하는 구성 요소(5-1~5-6)는 이 저장소에서, 서비스·관측 스택은 GitOps 저장소에서 관리한다.
 
-`cluster/argocd/values.yaml`: ArgoCD를 HTTP로 서빙(`server.insecure`, TLS 없이 Gateway가 80으로 받음), SSO용 dex는 끈다.
+`cluster/argocd/values.yaml`: ArgoCD를 HTTP로 서빙(`server.insecure`, TLS 없이 Gateway가 80으로 받음), SSO용 dex는 끈다. 각 컴포넌트 Pod에 Alloy 수집 어노테이션을 달아 `metrics` 포트를 Mimir로 보낸다.
 `cluster/argocd/httproute.yaml`: UI를 Gateway에 호스트 이름 `argocd.examguard.internal`로 연결한다. 같은 `192.168.1.200`을 쓰지만 이름이 붙은 규칙이 우선하므로 서비스(`/`, `/api`)와 겹치지 않는다.
 
 ```bash
@@ -278,6 +279,13 @@ helm install argocd argo/argo-cd --version 10.20.2 -n argocd --create-namespace 
   -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-Infra/main/cluster/argocd/values.yaml
 kubectl -n argocd wait --for=condition=Ready pod --all --timeout=300s   # 6개 (dex 제외)
 kubectl apply -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-Infra/main/cluster/argocd/httproute.yaml
+```
+
+ArgoCD 자신은 GitOps가 아니라 이 저장소에서 helm으로 관리한다. `values.yaml`을 바꿨으면 같은 버전으로 `helm upgrade`한다(Pod가 다시 뜨는 1~2분 동안 UI·동기화가 멈춘다).
+
+```bash
+helm upgrade argocd argo/argo-cd --version 10.20.2 -n argocd \
+  -f https://raw.githubusercontent.com/Team7-ExamGuard/ExamGuard-Infra/main/cluster/argocd/values.yaml
 ```
 
 UI 접속: 이름이 DNS에 없으므로 접속할 기기의 `/etc/hosts`에 등록한다. 첫 admin 비밀번호로 로그인해 바꾼 뒤 초기 Secret을 지운다.
