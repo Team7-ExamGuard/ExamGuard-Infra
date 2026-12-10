@@ -52,7 +52,7 @@ spec:
     limits:
       memory: 1Gi
 
-  # Alloy(GitOps의 k8s-monitoring)가 각 인스턴스의 metrics 포트(9187)를 15초마다 수집.
+  # Prometheus Agent(GitOps의 prometheus)가 각 인스턴스의 metrics 포트(9187)를 15초마다 수집.
   # 오퍼레이터가 모든 Pod에 이 어노테이션을 붙인다
   inheritedMetadata:
     annotations:

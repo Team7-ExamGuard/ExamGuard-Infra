@@ -134,7 +134,7 @@ else
   chk "HPA 존재"                                     "$([ -n "$(sec hpa)" ] && echo 1 || echo 0)"
 
   stage "[12/01~02] 관측성 (LGTM)"
-  for c in seaweedfs mimir loki tempo grafana alloy; do chk "$c 실행" "$(ge "$(pods "$c")" 1)"; done
+  for c in seaweedfs mimir loki tempo grafana prometheus-server vector otel-collector otel-events; do chk "$c 실행" "$(ge "$(pods "$c")" 1)"; done
 fi
 
 printf '\n결과: ✅ %d  ❌ %d\n' "$PASS" "$FAIL"

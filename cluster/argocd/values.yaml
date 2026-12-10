@@ -6,6 +6,6 @@ configs:
 dex:
   enabled: false            # SSO(외부 로그인) 안 씀, admin 계정만 사용
 global:
-  podAnnotations:           # Alloy(GitOps의 k8s-monitoring)가 각 컴포넌트의 metrics 포트를 15초마다 수집
+  podAnnotations:           # Prometheus Agent(GitOps의 prometheus)가 각 컴포넌트의 metrics 포트를 15초마다 수집
     k8s.grafana.com/scrape: "true"
     k8s.grafana.com/metrics.portName: metrics   # metrics 포트가 없는 redis는 자동으로 빠짐
